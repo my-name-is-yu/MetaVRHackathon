@@ -26,9 +26,11 @@ namespace Runeveil
         const float WardCueSeconds = 1.3f;
 
         [SerializeField] Camera desktopView;
+#if !RUNEVEIL_ANDROID_XR
         [SerializeField] OVRCameraRig xrRig;
         [SerializeField] OVRHand leftHand;
         [SerializeField] OVRHand rightHand;
+#endif
         [SerializeField] RuneveilArena arena;
         [SerializeField] RuneveilHud hud;
         [Tooltip("Optional. Defaults to Resources/Runeveil/PinchSettings.")]
@@ -64,9 +66,17 @@ namespace Runeveil
         readonly List<XRDisplaySubsystem> displays = new();
         Camera xrView;
         Camera view;
+#if RUNEVEIL_ANDROID_XR
+        Transform androidSpace;
+        bool headTracked, originAligned;
+        int headAimFrames;
+        bool InputFocused => Application.isFocused && headTracked;
+#else
+        bool InputFocused => OVRManager.hasInputFocus;
         OVRSkeleton leftSkeleton;
         OVRSkeleton rightSkeleton;
         OVRPlugin.EyeGazeInteractionState eyeState;
+#endif
         EyeEvidence nativeEye;
         EyeEvidence openXrEye;
         string gazeHint;
@@ -76,7 +86,7 @@ namespace Runeveil
         double reportAt;
         System.Text.StringBuilder castReport;
 
-        OVRHand strokeHand;
+        object strokeHand;
         bool leftReady;
         bool rightReady;
         bool drawing;
@@ -90,7 +100,7 @@ namespace Runeveil
         Vector3? handPosition;
         Vector3 pendingReleasePoint;
         Spell? chargedSpell;
-        OVRHand chargeHand;
+        object chargeHand;
         Vector3 chargeAnchor;
         float nextChargeCheck;
         AimSample pendingReleaseAim;
@@ -153,9 +163,27 @@ namespace Runeveil
 
         void Awake()
         {
+#if RUNEVEIL_ANDROID_XR
+            androidSpace = new GameObject("Android XR tracking origin").transform;
+            androidSpace.SetParent(transform, false);
+            xrView = desktopView;
+            xrView.stereoTargetEye = StereoTargetEyeMask.Both;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var manager = activity.Call<AndroidJavaObject>("getPackageManager"))
+            {
+                const string permission = "android.permission.EYE_TRACKING_FINE";
+                if (manager.Call<bool>("hasSystemFeature", "android.hardware.xr.input.eye_tracking") &&
+                    !UnityEngine.Android.Permission.HasUserAuthorizedPermission(permission))
+                    UnityEngine.Android.Permission.RequestUserPermission(permission);
+            }
+#endif
+#else
             xrView = xrRig.centerEyeAnchor.GetComponent<Camera>();
             leftSkeleton = leftHand.GetComponent<OVRSkeleton>();
             rightSkeleton = rightHand.GetComponent<OVRSkeleton>();
+#endif
             RuneveilPinchDetector.DebugLeft = leftPinch;
             RuneveilPinchDetector.DebugRight = rightPinch;
             sfx = gameObject.AddComponent<RuneveilAudio>();
@@ -192,9 +220,27 @@ namespace Runeveil
             bool xrActive = HasXrDisplay();
             if (xrActive != usingXr) SelectCamera(xrActive);
 
+#if RUNEVEIL_ANDROID_XR
+            var headset = InputSystem.GetDevice<UnityEngine.InputSystem.XR.XRHMD>();
+            headTracked = headset != null && headset.isTracked.isPressed &&
+                (headset.trackingState.ReadValue() & (int)InputTrackingState.Rotation) != 0;
+            if (usingXr && headTracked)
+            {
+                Vector3 position = headset.centerEyePosition.ReadValue();
+                Quaternion rotation = headset.centerEyeRotation.ReadValue();
+                if (!originAligned)
+                {
+                    // Put the initial eye pose at the authored play position in seated and floor spaces.
+                    androidSpace.rotation = Quaternion.Euler(0f, view.transform.eulerAngles.y - rotation.eulerAngles.y, 0f);
+                    androidSpace.position = view.transform.position - androidSpace.rotation * position;
+                    originAligned = true;
+                }
+                view.transform.SetPositionAndRotation(androidSpace.TransformPoint(position), androidSpace.rotation * rotation);
+            }
+#endif
             float deltaTime = Mathf.Min(Time.deltaTime, 0.1f);
             bool preview = !usingXr && DesktopPreviewEnabled;
-            bool active = usingXr ? OVRManager.hasInputFocus : preview && Application.isFocused;
+            bool active = usingXr ? InputFocused : preview && Application.isFocused;
             bool advance = active && !arena.HitStopping;
             float strikeIn = duel.WindupSecondsLeft;
             bool closingWindup = advance && strikeIn > 0f && strikeIn <= deltaTime;
@@ -221,12 +267,23 @@ namespace Runeveil
             {
                 Ray? eyeRay = ReadGaze();
                 bool menuActionAvailable = active && MenuAction.Length != 0;
+#if RUNEVEIL_ANDROID_XR
+                if (active)
+                {
+                    headMenuAim = !eyeRay.HasValue;
+                    var rays = RuneveilInputPolicy.ResolveAndroidXr(eyeRay,
+                        new Ray(view.transform.position, view.transform.forward), menuActionAvailable);
+                    spellRay = rays.SpellRay;
+                    menuActionRay = rays.MenuActionRay;
+                }
+#else
                 headMenuAim = menuActionAvailable && !eyeRay.HasValue;
                 Transform head = xrRig.centerEyeAnchor;
                 Ray headRay = headMenuAim ? new Ray(head.position, head.forward) : default;
                 var rays = RuneveilInputPolicy.Resolve(eyeRay, headRay, menuActionAvailable);
                 spellRay = rays.SpellRay;
                 menuActionRay = rays.MenuActionRay;
+#endif
             }
             else if (assumed) spellRay = AssumedGaze();
             else if (preview) spellRay = MouseAim(out mousePointer);
@@ -282,11 +339,15 @@ namespace Runeveil
             if (assumed) focus = $"Debug gaze · {focus}";
             string action = MenuAction;
             string status = Time.unscaledTime < noticeUntil ? notice : DefaultStatus(spellRay.HasValue);
+#if RUNEVEIL_ANDROID_XR
+            if (headMenuAim) focus = string.IsNullOrEmpty(focus) ? "Head aim" : "Head aim · " + focus;
+#else
             if (headMenuAim)
             {
                 string heading = duel.Finished ? resultSummary : "HEAD AIM · MENU ONLY";
                 status = heading + "\nPoint your head at the button and pinch.";
             }
+#endif
             hud.Render(duel.BossHealth, duel.Hearts, duel.Shield, focus, spellLabel, status,
                 duel.Phase == DuelPhase.Practice, action, usingXr);
             hud.SetVictoryIllustration(duel.Phase == DuelPhase.Won, Time.unscaledDeltaTime);
@@ -349,6 +410,9 @@ namespace Runeveil
             locked = false;
             pendingDesktopAction = false;
             usingXr = xr;
+#if RUNEVEIL_ANDROID_XR
+            view = desktopView;
+#else
             xrRig.disableEyeAnchorCameras = !xr;
             leftHand.gameObject.SetActive(xr);
             rightHand.gameObject.SetActive(xr);
@@ -358,6 +422,7 @@ namespace Runeveil
             xrView.GetComponent<AudioListener>().enabled = xr;
             desktopView.GetComponent<AudioListener>().enabled = !xr;
             view = xr ? xrView : desktopView;
+#endif
             hud.Initialize(view, desktopView.transform);
             ClearStroke();
         }
@@ -450,7 +515,7 @@ namespace Runeveil
         Ray? AssumedGaze()
         {
             gazeHint = null;
-            if (!OVRManager.hasInputFocus || !duel.WeakPoint.IsWeakPoint()) return null;
+            if (!InputFocused || !duel.WeakPoint.IsWeakPoint()) return null;
 
             Vector3 eye = view.transform.position;
             return new Ray(eye, arena.WeakPointPosition(duel.WeakPoint) - eye);
@@ -459,7 +524,7 @@ namespace Runeveil
         Ray? ReadGaze()
         {
             freshEye = false;
-            if (!OVRManager.hasInputFocus)
+            if (!InputFocused)
             {
                 ResetEyeEvidence();
                 gazeHint = "Return to the game to continue";
@@ -467,6 +532,9 @@ namespace Runeveil
             }
 
             double now = Time.realtimeSinceStartupAsDouble;
+#if RUNEVEIL_ANDROID_XR
+            Transform space = androidSpace;
+#else
             Transform space = xrRig.trackingSpace;
             bool supported = OVRPlugin.eyeGazeInteractionsSupported;
             bool enabled = supported && OVRPlugin.eyeGazeInteractionsEnabled;
@@ -484,6 +552,7 @@ namespace Runeveil
             }
             else nativeEye = default;
 
+#endif
             // Some simulator runtimes publish gaze only through the OpenXR interaction profile.
             var eyes = InputSystem.GetDevice<EyeGazeInteraction.EyeGazeDevice>();
             var pose = eyes != null ? eyes.pose.ReadValue() : default;
@@ -494,19 +563,29 @@ namespace Runeveil
             if (openXrValid && age >= -MaxEyeSampleAge && age <= MaxEyeSampleAge)
             {
                 var ray = new Ray(space.TransformPoint(pose.position), space.TransformDirection(pose.rotation * Vector3.forward));
+#if RUNEVEIL_ANDROID_XR
+                freshEye = true;
+                gazeHint = null;
+                return ray;
+#else
                 if (Verified(ray, ref openXrEye, eyes.lastUpdateTime, now))
                 {
                     gazeHint = null;
                     return ray;
                 }
+#endif
             }
             else openXrEye = default;
 
+#if RUNEVEIL_ANDROID_XR
+            gazeHint = null;
+#else
             gazeHint = freshEye ? "Keep your head still and look left and right with your eyes"
                 : nativeValid || openXrValid ? "Waiting for a fresh eye sample"
                 : supported && !enabled ? "Enable eye tracking and allow eye access for this game"
                 : !supported && eyes == null ? "Eye gaze is unavailable on this XR runtime"
                 : "Adjust your headset until your eyes are tracked";
+#endif
             return null;
         }
 
@@ -569,7 +648,7 @@ namespace Runeveil
         void UpdateHands(AimSample aim)
         {
             handPosition = null;
-            if (!OVRManager.hasInputFocus)
+            if (!InputFocused)
             {
                 if (drawing) CancelTrackingStroke();
                 leftReady = rightReady = false;
@@ -579,15 +658,42 @@ namespace Runeveil
             }
 
             float deltaTime = Time.unscaledDeltaTime;
+#if RUNEVEIL_ANDROID_XR
+            ReadAndroidHand(true, leftPinch, ref leftReady, aim, deltaTime);
+            ReadAndroidHand(false, rightPinch, ref rightReady, aim, deltaTime);
+#else
             ReadHand(leftHand, leftSkeleton, leftPinch, ref leftReady, aim, deltaTime);
             ReadHand(rightHand, rightSkeleton, rightPinch, ref rightReady, aim, deltaTime);
+#endif
         }
 
+#if RUNEVEIL_ANDROID_XR
+        void ReadAndroidHand(bool left, RuneveilPinchDetector pinch, ref bool ready, AimSample aim, float deltaTime)
+        {
+            var usage = left ? UnityEngine.InputSystem.CommonUsages.LeftHand : UnityEngine.InputSystem.CommonUsages.RightHand;
+            var hand = InputSystem.GetDevice<HandInteractionProfile.HandInteraction>(usage);
+            var pose = hand != null ? hand.pinchPose.ReadValue() : default;
+            bool tracked = pose.isTracked && (pose.trackingState & InputTrackingState.Position) != 0 &&
+                UnityEngine.InputSystem.LowLevel.InputState.currentTime - hand.lastUpdateTime <= MaxEyeSampleAge;
+            ProcessHand(pinch, tracked, androidSpace.TransformPoint(pose.position), float.PositiveInfinity,
+                tracked ? hand.pinchValue.ReadValue() : 0f, tracked && hand.pinchTouched.isPressed,
+                pinch, ref ready, aim, deltaTime);
+        }
+#else
         void ReadHand(OVRHand hand, OVRSkeleton skeleton, RuneveilPinchDetector pinch, ref bool ready, AimSample aim,
             float deltaTime)
         {
+            bool tracked = TryGetFingertips(hand, skeleton, out var tip, out var thumb, out bool hasThumb);
+            ProcessHand(hand, tracked, tip, hasThumb ? Vector3.Distance(tip, thumb) : float.PositiveInfinity,
+                tracked ? hand.GetFingerPinchStrength(OVRHand.HandFinger.Index) : 0f,
+                tracked && hand.GetFingerIsPinching(OVRHand.HandFinger.Index), pinch, ref ready, aim, deltaTime);
+        }
+#endif
+        void ProcessHand(object hand, bool tracked, Vector3 tip, float distance, float strength, bool systemPinch,
+            RuneveilPinchDetector pinch, ref bool ready, AimSample aim, float deltaTime)
+        {
             var settings = Pinch;
-            if (!TryGetFingertips(hand, skeleton, out var tip, out var thumb, out bool hasThumb))
+            if (!tracked)
             {
                 pinch.LostTime += deltaTime;
                 // Keep the stroke alive through a brief tracking dropout.
@@ -602,9 +708,7 @@ namespace Runeveil
             // The charge stays on the hand that made it, even between strokes.
             if (chargedSpell.HasValue && (chargeHand == hand || chargeHand == null)) chargeAnchor = tip;
             if (!handPosition.HasValue || strokeHand == hand) handPosition = tip;
-            float distance = hasThumb ? Vector3.Distance(tip, thumb) : float.PositiveInfinity;
-            pinch.Update(hand.GetFingerPinchStrength(OVRHand.HandFinger.Index), distance,
-                hand.GetFingerIsPinching(OVRHand.HandFinger.Index), settings, deltaTime);
+            pinch.Update(strength, distance, systemPinch, settings, deltaTime);
 
             bool pinching = pinch.Pinching;
             bool began = pinching && ready;
@@ -634,6 +738,7 @@ namespace Runeveil
             }
         }
 
+#if !RUNEVEIL_ANDROID_XR
         static bool TryGetFingertips(OVRHand hand, OVRSkeleton skeleton, out Vector3 index, out Vector3 thumb,
             out bool hasThumb)
         {
@@ -666,6 +771,7 @@ namespace Runeveil
             return hasIndex;
         }
 
+#endif
         Ray? MouseAim(out Ray? pointer)
         {
             pointer = null;
@@ -726,7 +832,7 @@ namespace Runeveil
             else if (drawing) ClearStroke();
         }
 
-        void BeginStroke(Vector3 point, OVRHand hand)
+        void BeginStroke(Vector3 point, object hand)
         {
             ClearStroke();
             drawing = true;
@@ -1059,7 +1165,11 @@ namespace Runeveil
                 frameCount++;
                 if (handPosition.HasValue) handFrames++;
                 if (freshEye) freshEyeFrames++;
+#if RUNEVEIL_ANDROID_XR
+                if (aimed && !freshEye) headAimFrames++;
+#else
                 if (aimed) independentEyeFrames++;
+#endif
             }
             double now = Time.realtimeSinceStartupAsDouble;
             if (reportAt == 0) reportAt = now + 5d;
@@ -1072,7 +1182,12 @@ namespace Runeveil
         {
             if (frameCount > 0)
                 Debug.Log($"[RuneveilInput] frames={frameCount} hand={handFrames} validEye={freshEyeFrames} " +
+#if RUNEVEIL_ANDROID_XR
+                    $"headAim={headAimFrames} focusLocks={focusLocks} cancelled={cancelledStrokes}");
+            headAimFrames = 0;
+#else
                     $"independentEye={independentEyeFrames} focusLocks={focusLocks} cancelled={cancelledStrokes}");
+#endif
             if (castReport != null && castReport.Length > 0)
             {
                 Debug.Log(castReport.ToString());

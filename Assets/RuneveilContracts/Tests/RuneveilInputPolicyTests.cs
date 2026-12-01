@@ -8,6 +8,19 @@ namespace Runeveil.Contracts.Tests
         static readonly Ray HeadRay = new(Vector3.zero, Vector3.forward);
         static readonly Ray EyeRay = new(Vector3.up, Vector3.right);
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void AndroidXrCanAimAtSpellsAndVisibleButtonsWithEitherSource(bool eyes, bool menu)
+        {
+            Ray? eye = eyes ? EyeRay : null;
+            var rays = RuneveilInputPolicy.ResolveAndroidXr(eye, HeadRay, menu);
+            Ray expected = eyes ? EyeRay : HeadRay;
+            Assert.That(rays.SpellRay, Is.EqualTo(expected));
+            Assert.That(rays.MenuActionRay, Is.EqualTo(menu ? expected : (Ray?)null));
+        }
+
         [Test]
         public void DeniedEyeAccessUsesHeadRayForMenuOnly()
         {

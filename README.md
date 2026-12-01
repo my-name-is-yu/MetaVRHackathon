@@ -2,6 +2,8 @@
 
 This Unity game is based on Meta's VR Glasses template and uses Meta XR SDKs for **Meta VR Glasses**.
 
+For Galaxy XR and XREAL AURA, see the [Android XR build, installation and playtest guide](Docs/AndroidXR.md).
+
 ## Unity instructions
 
 ### Play the duel
