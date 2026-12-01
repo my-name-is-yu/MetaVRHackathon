@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import urllib.request
@@ -22,6 +23,11 @@ def prepare(source, stage):
         shutil.copy2(source / "Assets" / name, assets)
     shutil.copytree(source / "ProjectSettings", stage / "ProjectSettings",
                     ignore=shutil.ignore_patterns("Packages"))
+    # The Android XR scene is created by the Editor. Keep the loader configuration
+    # but don't open Meta sample scenes that are absent from this project.
+    scene_list = stage / "ProjectSettings/EditorBuildSettings.asset"
+    scene_list.write_text(re.sub(r"(?ms)^  m_Scenes:.*?(?=^  m_configObjects:)",
+                                 "  m_Scenes: []\n", scene_list.read_text(), count=1))
 
     packages = stage / "Packages"
     packages.mkdir()

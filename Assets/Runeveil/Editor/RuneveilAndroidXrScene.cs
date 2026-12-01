@@ -44,6 +44,7 @@ namespace Runeveil.Editor
                 AssetDatabase.CreateFolder("Assets", "Scenes");
             if (!EditorSceneManager.SaveScene(scene, path))
                 throw new InvalidOperationException("Could not save the Android XR scene.");
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(path, true) };
             return path;
         }
     }

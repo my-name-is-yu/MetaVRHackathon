@@ -436,10 +436,14 @@ namespace Runeveil
 
         private void RefreshControls()
         {
+#if RUNEVEIL_ANDROID_XR
+            const string xrControls = "Pinch to select. Pinch and draw to cast.\nAim with your eyes, or turn when using Head aim.";
+#else
+            const string xrControls = "Pinch to draw. Look at the glow. Release.\nPinch to select. Head aim is for menus only.";
+#endif
             guideControls.text = string.IsNullOrEmpty(controlHint)
                 ? (spatial
-                    ? "Pinch to draw. Look at the glow. Release.\n" +
-                      "Pinch to select. Head aim is for menus only."
+                    ? xrControls
                     : "Drag to draw and release to cast.\nRight-click to lock or release your aim.")
                 : controlHint;
         }
