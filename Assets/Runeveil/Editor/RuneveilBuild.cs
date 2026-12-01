@@ -12,27 +12,56 @@ namespace Runeveil.Editor
         public const string Scene = "Assets/Scenes/Runeveil.unity";
         public const string Package = "com.runeveil.golemduel";
         public const string Apk = "Builds/Runeveil/Runeveil.apk";
+        public const string GazeTestApk = "Builds/Runeveil/Save-Muse-Gaze-Test.apk";
         public const string ReleaseApk = "Builds/Runeveil/Save-Muse-0.2.3-release.apk";
 
         [MenuItem("Runeveil/Build Glasses APK")]
         public static void BuildApk()
         {
+            BuildDevelopmentApk(Apk, Package);
+        }
+
+        [MenuItem("Runeveil/Build Gaze Test APK")]
+        public static void BuildGazeTestApk()
+        {
+            const string testPackage = Package + ".playtest";
+            var android = UnityEditor.Build.NamedBuildTarget.Android;
+            string previousPackage = PlayerSettings.GetApplicationIdentifier(android);
+            string previousProductName = PlayerSettings.productName;
+            bool previousUseCustomKeystore = PlayerSettings.Android.useCustomKeystore;
+            try
+            {
+                PlayerSettings.SetApplicationIdentifier(android, testPackage);
+                PlayerSettings.productName = "Save Muse! Gaze Test";
+                PlayerSettings.Android.useCustomKeystore = false;
+                BuildDevelopmentApk(GazeTestApk, testPackage);
+            }
+            finally
+            {
+                PlayerSettings.Android.useCustomKeystore = previousUseCustomKeystore;
+                PlayerSettings.productName = previousProductName;
+                PlayerSettings.SetApplicationIdentifier(android, previousPackage);
+            }
+        }
+
+        private static void BuildDevelopmentApk(string outputPath, string expectedPackage)
+        {
             if (!AssetDatabase.LoadAssetAtPath<SceneAsset>(Scene))
                 throw new InvalidOperationException("Missing Runeveil scene: " + Scene);
-            if (PlayerSettings.GetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android) != Package)
+            if (PlayerSettings.GetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android) != expectedPackage)
                 throw new InvalidOperationException("Check the Runeveil Android application identifier.");
 
-            Directory.CreateDirectory(Path.GetDirectoryName(Apk));
+            Directory.CreateDirectory(Path.GetDirectoryName(outputPath));
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { Scene },
-                locationPathName = Apk,
+                locationPathName = outputPath,
                 target = BuildTarget.Android,
                 options = BuildOptions.Development
             });
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException($"Runeveil APK build {report.summary.result} with {report.summary.totalErrors} errors");
-            Debug.Log($"[RuneveilBuild] {Path.GetFullPath(Apk)} ({report.summary.totalSize} bytes)");
+            Debug.Log($"[RuneveilBuild] {Path.GetFullPath(outputPath)} ({report.summary.totalSize} bytes)");
         }
 
         [MenuItem("Runeveil/Build Release APK")]

@@ -26,6 +26,12 @@ You start the duel with five hearts. Muse starts with 120 health.
 - **Heavy attacks.** Once Muse reaches half health or less, Muse switches to red heavy attacks starting with the next windup. Normal hits cost you one heart and heavy hits cost you two. Both attacks have a 2.4-second windup. The delay before the next windup is 2 seconds normally and 1.5 seconds when Muse is enraged.
 - **Victory.** Defeat Muse to hear a fanfare and see an illustration of Muse restored to the original white form. You earn an S rank with 5 hearts left, an A with 3–4, or a B with 1–2.
 
+### Verify a cast on Meta VR Glasses
+
+Choose **Runeveil → Build Gaze Test APK** to build `Builds/Runeveil/Save-Muse-Gaze-Test.apk`. Its launcher label is **Save Muse! Gaze Test** and its package ID is `com.runeveil.golemduel.playtest`, so it can be installed alongside the main game.
+
+With the headset worn, look at the glowing weak point, draw a circle with a pinch and release. In the Unity log for the foreground playtest process, look for a single `[RuneveilCast]` impact with `spell=Fire`, `input=hand`, and `source=meta-native-eye` or `source=meta-openxr-eye`. A direct weak-point hit has the intended weak point in both `rawPart` (at release) and `part` (at impact), with `hpAfter` lower than `hpBefore`. A cast with `rawPart=Miss` and `part=Body` used the torso fallback. The log records part names and health values without storing eye coordinates.
+
 ### Build the APK for Meta VR Glasses
 
 In Unity Hub, install **Unity 6000.7.0b9** with **Android Build Support**, including the SDK, NDK, and OpenJDK. Close the Editor, then run the following commands to fetch the assets with Git LFS, build the APK, install it, and launch the game.

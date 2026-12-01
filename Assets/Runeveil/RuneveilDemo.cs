@@ -48,7 +48,8 @@ namespace Runeveil
             public Spell Spell;
             public SpellTarget Target;
             public float Delay;
-            public bool AssumedGaze;
+            public CastAim Aim;
+            public bool HandRelease;
             public int Level;
             public int? InterruptWindup;
         }
@@ -108,23 +109,36 @@ namespace Runeveil
         double lightningReleaseDeadline;
         int focusLocks;
 
+        readonly struct CastAim
+        {
+            public readonly string Source;
+            public readonly ArenaTarget RawTarget;
+
+            public CastAim(string source, ArenaTarget rawTarget)
+            {
+                Source = source;
+                RawTarget = rawTarget;
+            }
+        }
+
         readonly struct AimSample
         {
             public readonly Ray? SpellRay;
             public readonly Ray? MenuActionRay;
             public readonly SpellTarget Target;
             public readonly Vector3 Hit;
-            public readonly bool AssumedGaze;
+            public readonly CastAim Aim;
+            public bool AssumedGaze => Aim.Source == "debug-gaze";
             public readonly int? Windup;
 
-            public AimSample(Ray? spellRay, Ray? menuActionRay, SpellTarget target, Vector3 hit, bool assumedGaze,
+            public AimSample(Ray? spellRay, Ray? menuActionRay, SpellTarget target, Vector3 hit, CastAim aim,
                 int? windup)
             {
                 SpellRay = spellRay;
                 MenuActionRay = menuActionRay;
                 Target = target;
                 Hit = hit;
-                AssumedGaze = assumedGaze;
+                Aim = aim;
                 Windup = windup;
             }
         }
@@ -262,15 +276,17 @@ namespace Runeveil
             Ray? mousePointer = null;
             Ray? spellRay = null;
             Ray? menuActionRay = null;
+            string aimSource = "none";
             bool headMenuAim = false;
             if (usingXr && !assumed)
             {
-                Ray? eyeRay = ReadGaze();
+                Ray? eyeRay = ReadGaze(out aimSource);
                 bool menuActionAvailable = active && MenuAction.Length != 0;
 #if RUNEVEIL_ANDROID_XR
                 if (active)
                 {
                     headMenuAim = !eyeRay.HasValue;
+                    if (headMenuAim) aimSource = "androidxr-head";
                     var rays = RuneveilInputPolicy.ResolveAndroidXr(eyeRay,
                         new Ray(view.transform.position, view.transform.forward), menuActionAvailable);
                     spellRay = rays.SpellRay;
@@ -285,8 +301,16 @@ namespace Runeveil
                 menuActionRay = rays.MenuActionRay;
 #endif
             }
-            else if (assumed) spellRay = AssumedGaze();
-            else if (preview) spellRay = MouseAim(out mousePointer);
+            else if (assumed)
+            {
+                spellRay = AssumedGaze();
+                aimSource = "debug-gaze";
+            }
+            else if (preview)
+            {
+                spellRay = MouseAim(out mousePointer);
+                aimSource = "desktop";
+            }
             Vector3 hit = default;
             ArenaTarget target = ArenaTarget.Miss;
             if (active && spellRay.HasValue)
@@ -302,7 +326,7 @@ namespace Runeveil
             duel.TrackFocus(arena.CanFocus(target) ? target : ArenaTarget.Miss, deltaTime);
             if (Debug.isDebugBuild && usingXr && !assumed && !wasFocused && duel.FocusReady) focusLocks++;
             int? windup = duel.WindupSecondsLeft > 0f ? duel.WindupRevision : null;
-            var aim = new AimSample(spellRay, menuActionRay, duel.CaptureTarget(target), hit, assumed, windup);
+            var aim = new AimSample(spellRay, menuActionRay, duel.CaptureTarget(target), hit, new CastAim(aimSource, target), windup);
 
             if (usingXr) UpdateHands(aim);
             else if (preview) UpdateMouse(aim);
@@ -521,8 +545,9 @@ namespace Runeveil
             return new Ray(eye, arena.WeakPointPosition(duel.WeakPoint) - eye);
         }
 
-        Ray? ReadGaze()
+        Ray? ReadGaze(out string source)
         {
+            source = "none";
             freshEye = false;
             if (!InputFocused)
             {
@@ -546,6 +571,7 @@ namespace Runeveil
                     space.TransformDirection(eyeState.Pose.Orientation.FromFlippedZQuatf() * Vector3.forward));
                 if (Verified(ray, ref nativeEye, eyeState.Time, now))
                 {
+                    source = "meta-native-eye";
                     gazeHint = null;
                     return ray;
                 }
@@ -564,12 +590,14 @@ namespace Runeveil
             {
                 var ray = new Ray(space.TransformPoint(pose.position), space.TransformDirection(pose.rotation * Vector3.forward));
 #if RUNEVEIL_ANDROID_XR
+                source = "androidxr-openxr-eye";
                 freshEye = true;
                 gazeHint = null;
                 return ray;
 #else
                 if (Verified(ray, ref openXrEye, eyes.lastUpdateTime, now))
                 {
+                    source = "meta-openxr-eye";
                     gazeHint = null;
                     return ray;
                 }
@@ -1011,6 +1039,7 @@ namespace Runeveil
             Sample(point);
             if (!drawing) return;
 
+            bool handRelease = strokeHand != null;
             drawing = false;
             strokeHand = null;
             strokeFadeUntil = Time.unscaledTime + 0.28f;
@@ -1033,7 +1062,7 @@ namespace Runeveil
             if (duel.Finished && !releasingCharge) return;
             if (!spell.HasValue)
             {
-                RecordCast(null, ArenaTarget.Miss, "invalid", aim.AssumedGaze);
+                RecordCast(null, ArenaTarget.Miss, "invalid", aim.Aim, handRelease, duel.BossHealth);
                 Notify("Rune unclear. Try the shape again");
                 return;
             }
@@ -1041,7 +1070,7 @@ namespace Runeveil
             // 決着後に残った溜めを放つときは見た目だけ出すので、クールタイムは見ない
             if (!duel.Finished && !duel.TryCast(spell.Value))
             {
-                RecordCast(spell, ArenaTarget.Miss, "recharging", aim.AssumedGaze);
+                RecordCast(spell, ArenaTarget.Miss, "recharging", aim.Aim, handRelease, duel.BossHealth);
                 Notify($"{label} is recharging ({duel.CooldownLeft(spell.Value):0.0}s)");
                 return;
             }
@@ -1054,7 +1083,7 @@ namespace Runeveil
             {
                 target = duel.CaptureTarget(ArenaTarget.Body);
                 hit = arena.BodyPoint(view.transform.position);
-                if (!aim.SpellRay.HasValue) RecordCast(spell, target.Part, "fallback-aim", aim.AssumedGaze);
+                if (!aim.SpellRay.HasValue) RecordCast(spell, target.Part, "fallback-aim", aim.Aim, handRelease, duel.BossHealth);
             }
             float travel = arena.Cast(spell.Value, point, hit, view.transform.position, view.transform.forward, level);
             sfx.PlayCast(spell.Value, point, Pinch, level);
@@ -1063,7 +1092,7 @@ namespace Runeveil
             spellLabel = label + (level > 1 ? $" Lv{level}" : "");
             if (spell == Spell.Barrier)
             {
-                RecordCast(spell, ArenaTarget.Miss, "Shield", aim.AssumedGaze);
+                RecordCast(spell, ArenaTarget.Miss, "Shield", aim.Aim, handRelease, duel.BossHealth);
                 Notify($"Ward up for {RuneveilDuel.ShieldSeconds:0.#}s");
                 return;
             }
@@ -1072,7 +1101,8 @@ namespace Runeveil
                 Spell = spell.Value,
                 Target = target,
                 Delay = travel,
-                AssumedGaze = aim.AssumedGaze,
+                Aim = aim.Aim,
+                HandRelease = handRelease,
                 Level = level,
                 InterruptWindup = spell == Spell.Lightning && target.Part.IsWeakPoint() ? aim.Windup : null
             });
@@ -1095,10 +1125,11 @@ namespace Runeveil
 
                 pendingHits.RemoveAt(i);
                 ArenaTarget part = duel.DamageTarget(pending.Target);
+                int hpBefore = duel.BossHealth;
                 var result = duel.Hit(pending.Spell, pending.Target, pending.Level);
                 if (result == CastResult.None) continue;
 
-                RecordCast(pending.Spell, part, result.ToString(), pending.AssumedGaze);
+                RecordCast(pending.Spell, part, result.ToString(), pending.Aim, pending.HandRelease, hpBefore);
                 bool won = duel.Phase == DuelPhase.Won;
                 arena.Hit(pending.Spell, part,
                     result == CastResult.Interrupt || result == CastResult.Exposed || result == CastResult.FocusHit, won,
@@ -1148,14 +1179,17 @@ namespace Runeveil
             ResetEyeEvidence();
         }
 
-        void RecordCast(Spell? spell, ArenaTarget target, string result, bool assumedGaze = false)
+        void RecordCast(Spell? spell, ArenaTarget target, string result, CastAim aim, bool handRelease, int hpBefore)
         {
             if (!Debug.isDebugBuild) return;
             castReport ??= new System.Text.StringBuilder();
             if (castReport.Length != 0) castReport.AppendLine();
             castReport.Append("[RuneveilCast] spell=").Append(spell?.ToString() ?? "None")
-                .Append(" part=").Append(target).Append(" result=").Append(result);
-            if (assumedGaze) castReport.Append(" source=debug-gaze");
+                .Append(" part=").Append(target).Append(" result=").Append(result)
+                .Append(" source=").Append(aim.Source).Append(" rawPart=").Append(aim.RawTarget)
+                .Append(" input=").Append(handRelease ? "hand" : "mouse")
+                .Append(" hpBefore=").Append(hpBefore).Append(" hpAfter=").Append(duel.BossHealth)
+                .Append(" damage=").Append(hpBefore - duel.BossHealth);
         }
 
         void ReportInputs(bool aimed)
