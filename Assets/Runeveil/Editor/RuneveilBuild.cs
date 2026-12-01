@@ -41,6 +41,7 @@ namespace Runeveil.Editor
                 PlayerSettings.Android.useCustomKeystore = previousUseCustomKeystore;
                 PlayerSettings.productName = previousProductName;
                 PlayerSettings.SetApplicationIdentifier(android, previousPackage);
+                AssetDatabase.SaveAssets();
             }
         }
 
