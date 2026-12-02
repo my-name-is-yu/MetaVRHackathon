@@ -49,8 +49,8 @@ namespace Runeveil.Editor
             AssetDatabase.SaveAssets();
 
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.runeveil.golemduel.androidxr");
-            PlayerSettings.bundleVersion = "0.2.4";
-            PlayerSettings.Android.bundleVersionCode = 6;
+            PlayerSettings.bundleVersion = "0.2.5";
+            PlayerSettings.Android.bundleVersionCode = 7;
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion = (AndroidSdkVersions)32;
             PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)36;

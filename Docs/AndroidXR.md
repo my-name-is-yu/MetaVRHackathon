@@ -9,7 +9,7 @@
 
 ## Aiming and rendering
 
-On AURA, align the hollow cursor with a weak point or menu button. The game finds the center of each eye’s rendered viewport on a plane through the boss, accounts for the two view positions and projections, and uses their midpoint for head aim. The camera updates again when the input system receives the predicted pose before rendering. Devices with supported eye tracking still prioritize a valid eye ray.
+On AURA, align the hollow cursor with a weak point or menu button. The game finds the center of each eye’s rendered viewport on a plane through the boss, accounts for the two view positions and projections, and uses their midpoint for head aim. The camera updates again when the input system receives the predicted pose before rendering. A tracked shot outside the boss follows the release ray and deals no damage. The player life bar sits in the lower-left area shared by both eyes. Devices with supported eye tracking still prioritize a valid eye ray.
 
 The Android XR build generates its own URP asset and Forward renderer. It uses Vulkan single-pass instanced stereo, render scale 1.0, 2× MSAA and optimized buffer discards. HDR, post-processing, additional lights, shadow rendering, and camera color/depth copies are off. The XR runtime controls display cadence. [Google’s Unity performance guidance](https://developer.android.com/develop/xr/unity/performance/androidxr-extension-settings)
 

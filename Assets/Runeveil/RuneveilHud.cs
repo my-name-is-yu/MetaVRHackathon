@@ -594,7 +594,8 @@ namespace Runeveil
         private void PositionSpatialHealth()
         {
             const float depth = 1.5f;
-            Rect visible = Rect.MinMaxRect(-0.32f, -0.20f, 0.32f, 0.20f);
+            // Conservative 44 x 27 degree fallback until both render eyes are available.
+            Rect visible = Rect.MinMaxRect(-0.60f, -0.36f, 0.60f, 0.36f);
             if (view.stereoEnabled)
             {
                 Rect left = EyeHudBounds(Camera.MonoOrStereoscopicEye.Left, depth);
@@ -611,9 +612,10 @@ namespace Runeveil
             float scale = Mathf.Min(SpatialScale, Mathf.Min(visible.width * 0.40f / vitality.rect.width,
                 visible.height * 0.19f / vitality.rect.height));
             Vector2 extent = vitality.rect.size * (0.5f * scale);
-            // Keep this small, noninteractive instrument below and right of the aiming area.
-            float x = visible.center.x + Mathf.Min(0.18f, (visible.width * 0.5f - extent.x) * 0.52f);
-            float y = visible.center.y - Mathf.Min(0.20f, (visible.height * 0.5f - extent.y) * 0.72f);
+            // Keep the whole panel in the lower-left binocular quadrant, below the
+            // spell guide and Start button, with room between its edges and the inset.
+            float x = visible.center.x - (visible.width * 0.5f - extent.x) * 0.86f;
+            float y = visible.center.y - (visible.height * 0.5f - extent.y) * 0.88f;
             playerCanvas.localPosition = new Vector3(x, y, depth);
             playerCanvas.localRotation = Quaternion.identity;
             playerCanvas.localScale = Vector3.one * scale;

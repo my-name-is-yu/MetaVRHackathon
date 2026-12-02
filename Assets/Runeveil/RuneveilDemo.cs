@@ -74,6 +74,8 @@ namespace Runeveil
         bool androidEyeHardware = true;
         string lastAndroidAimSource;
         float lastHeadCursorDepth;
+        bool renderHeadAim;
+        (int frame, Ray ray, string source, ArenaTarget target, Vector3 hit)? presentedHeadAim;
         int headAimFrames;
         bool InputFocused => Application.isFocused && headTracked;
 #else
@@ -269,6 +271,10 @@ namespace Runeveil
             Ray? menuActionRay = null;
             string aimSource = "none";
             bool headMenuAim = false;
+#if RUNEVEIL_ANDROID_XR
+            var shown = presentedHeadAim;
+            bool usePresentedHead = false;
+#endif
             if (usingXr && !assumed)
             {
                 Ray? eyeRay = ReadGaze(out aimSource);
@@ -277,7 +283,14 @@ namespace Runeveil
                 if (active)
                 {
                     headMenuAim = !eyeRay.HasValue;
-                    Ray headRay = headMenuAim ? AndroidHeadRay(out aimSource) : default;
+                    usePresentedHead = headMenuAim && shown.HasValue && shown.Value.frame == Time.frameCount - 1;
+                    Ray headRay = default;
+                    if (usePresentedHead)
+                    {
+                        headRay = shown.Value.ray;
+                        aimSource = shown.Value.source;
+                    }
+                    else if (headMenuAim) headRay = AndroidHeadRay(out aimSource);
                     var rays = RuneveilInputPolicy.ResolveAndroidXr(eyeRay, headRay, menuActionAvailable);
                     spellRay = rays.SpellRay;
                     menuActionRay = rays.MenuActionRay;
@@ -310,10 +323,20 @@ namespace Runeveil
                     target = duel.WeakPoint;
                     hit = arena.WeakPointPosition(target);
                 }
+#if RUNEVEIL_ANDROID_XR
+                else if (usePresentedHead)
+                {
+                    target = shown.Value.target;
+                    hit = shown.Value.hit;
+                }
+#endif
                 else target = arena.Aim(spellRay.Value, out hit);
             }
 #if RUNEVEIL_ANDROID_XR
-            UpdateHeadCursor(headMenuAim ? spellRay : null, target, hit, menuActionRay.HasValue);
+            renderHeadAim = headMenuAim && spellRay.HasValue;
+            if (!renderHeadAim) presentedHeadAim = null;
+            if (!usePresentedHead)
+                UpdateHeadCursor(renderHeadAim ? spellRay : null, target, hit, menuActionRay.HasValue);
             if (Debug.isDebugBuild && usingXr && aimSource != lastAndroidAimSource)
             {
                 Debug.Log($"[RuneveilAim] source={aimSource} tracked={headTracked} eyeHardware={androidEyeHardware}");
@@ -439,6 +462,8 @@ namespace Runeveil
             pendingDesktopAction = false;
             usingXr = xr;
 #if RUNEVEIL_ANDROID_XR
+            presentedHeadAim = null;
+            renderHeadAim = false;
             view = desktopView;
 #else
             xrRig.disableEyeAnchorCameras = !xr;
@@ -1084,7 +1109,12 @@ namespace Runeveil
 
             SpellTarget target = aim.Target;
             Vector3 hit = spell == Spell.Barrier ? point : aim.Hit;
-            if (spell != Spell.Barrier && target.Part == ArenaTarget.Miss)
+            bool useBodyFallback = target.Part == ArenaTarget.Miss;
+#if RUNEVEIL_ANDROID_XR
+            // A tracked shot outside the silhouette should land along the release ray.
+            useBodyFallback &= !aim.SpellRay.HasValue;
+#endif
+            if (spell != Spell.Barrier && useBodyFallback)
             {
                 target = duel.CaptureTarget(ArenaTarget.Body);
                 hit = arena.BodyPoint(view.transform.position);
@@ -1171,9 +1201,22 @@ namespace Runeveil
 
         void BeforeAndroidRender()
         {
-            if (usingXr && UnityEngine.InputSystem.LowLevel.InputState.currentUpdateType ==
-                UnityEngine.InputSystem.LowLevel.InputUpdateType.BeforeRender)
-                UpdateAndroidHead();
+            if (!usingXr || UnityEngine.InputSystem.LowLevel.InputState.currentUpdateType !=
+                UnityEngine.InputSystem.LowLevel.InputUpdateType.BeforeRender) return;
+            UpdateAndroidHead();
+            if (!renderHeadAim) return;
+            if (!InputFocused || androidDisplay == null || !androidDisplay.running)
+            {
+                presentedHeadAim = null;
+                UpdateHeadCursor(null, ArenaTarget.Miss, default, false);
+                return;
+            }
+            // Tick has posed the target. Keep the contact actually shown to the wearer for
+            // the next input sample, including during a head turn or the fist's downswing.
+            Ray ray = AndroidHeadRay(out string source);
+            ArenaTarget target = arena.Aim(ray, out Vector3 hit);
+            UpdateHeadCursor(ray, target, hit, MenuAction.Length != 0);
+            presentedHeadAim = (Time.frameCount, ray, source, target, hit);
         }
 
         void UpdateAndroidHead()
@@ -1265,6 +1308,10 @@ namespace Runeveil
 
         void ResetTracking()
         {
+#if RUNEVEIL_ANDROID_XR
+            presentedHeadAim = null;
+            renderHeadAim = false;
+#endif
             CancelTrackingStroke();
             leftReady = rightReady = false;
             leftPinch.Reset();
