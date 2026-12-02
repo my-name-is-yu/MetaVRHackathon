@@ -79,6 +79,9 @@ namespace Runeveil
         private float hitStop;
         private float wardFlashTime;
         private float wardOpacity;
+#if RUNEVEIL_ANDROID_XR
+        private Transform headCursor;
+#endif
         private Transform focusIndicator;
         private MeshRenderer focusCorners;
         private MeshRenderer focusBurst;
@@ -211,8 +214,9 @@ namespace Runeveil
 
         public void Tick(float dt, float windup, bool shield, bool won, ArenaTarget aimed, bool staggered, bool stuck,
             bool enraged, ArenaTarget weakPoint, ArenaTarget shattered, float focusProgress = 0f, bool focusReady = false,
-            bool heavyStrike = false, bool wardReleaseWindow = false)
+            bool heavyStrike = false, bool wardReleaseWindow = false, Vector3? head = null)
         {
+            if (head.HasValue) viewHead = head.Value;
             dt = Mathf.Clamp(dt, 0f, 0.05f);
             int weakIndex = weakPoint.WeakPointIndex();
             if (weakIndex != activeWeak)
@@ -409,6 +413,34 @@ namespace Runeveil
             breakFlash = weakPop = 0f;
         }
 
+#if RUNEVEIL_ANDROID_XR
+        internal void ShowHeadCursor(Transform head, Ray ray, float depth)
+        {
+            if (headCursor == null)
+            {
+                var ring = new Geometry("Head aim cursor");
+                Vector3[] circle = Arc(Vector3.zero, 1f, 1f, 0f, 360f, 32);
+                for (int i = 1; i < circle.Length; i++)
+                {
+                    Vector3 a = circle[i - 1], b = circle[i];
+                    ring.Quad(a * 0.54f, b * 0.54f, b * 0.79f, a * 0.79f, 0xeafff8);
+                    ring.Quad(a * 0.79f, b * 0.79f, b, a, 0x35243e);
+                }
+                // A child of the eye follows the same before-render pose update as the camera.
+                headCursor = Render(head, ring, vivid).transform;
+            }
+            headCursor.gameObject.SetActive(true);
+            float cursorDepth = Mathf.Max(0.10f, depth - 0.035f);
+            headCursor.SetPositionAndRotation(ray.GetPoint(cursorDepth), Quaternion.LookRotation(ray.direction, head.up));
+            headCursor.localScale = Vector3.one * (cursorDepth * 0.005f);
+        }
+
+        internal void HideHeadCursor()
+        {
+            if (headCursor != null) headCursor.gameObject.SetActive(false);
+        }
+#endif
+
         private void BuildFocusIndicator()
         {
             focusIndicator = Group(stage, "Pink weak point gaze indicator");
@@ -459,8 +491,11 @@ namespace Runeveil
             int site = canFocus ? aimed : activeWeak;
             var target = (ArenaTarget)((int)ArenaTarget.Core + site);
             bool chest = target == ArenaTarget.Core;
-            focusIndicator.SetPositionAndRotation(weakAnchors[site].position - boss.forward * (chest ? 0.32f : 0.14f),
-                boss.rotation);
+            Vector3 anchor = weakAnchors[site].position;
+            Vector3 towardTarget = (anchor - viewHead).normalized;
+            // Bring the ring in front of the crystal along the player's sightline.
+            focusIndicator.SetPositionAndRotation(anchor - towardTarget * (chest ? 0.32f : 0.14f),
+                Quaternion.LookRotation(towardTarget, boss.up));
             Vector3 scale = target switch
             {
                 ArenaTarget.LeftHorn or ArenaTarget.RightHorn => new(0.78f, 0.9f, 1f),

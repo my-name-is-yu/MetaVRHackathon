@@ -14,7 +14,7 @@ Open [`Assets/Scenes/Runeveil.unity`](Assets/Scenes/Runeveil.unity) in Unity and
 - **To play with a mouse in the Unity Editor**, enable `Desktop Preview In Editor` in the `Runeveil Duel` Inspector. Hold the left mouse button and drag to draw. Release to fire at the cursor. Right-click to lock or unlock your aim. Click `Start duel` or press Enter to begin.
 - **To test without eye tracking in the Unity Editor**, enable `Assume Gaze On Target` in the `Runeveil Duel` Inspector. When playing in XR with Meta XR Simulator or Link, the game treats your gaze as fixed on the glowing weak point. You can select `Start duel` or `Fight again` with a brief pinch wherever you're looking. This setting only applies in the Editor.
 
-You start the duel with five hearts. Muse starts with 120 health.
+You start the duel with ten hearts. Muse starts with 120 health.
 
 - **Weak points.** Muse's five weak points are the chest gem, the right hand, the left and right horns, and the raised fist. Normally, you can target whichever one is glowing. Your aim locks in as soon as you start releasing the pinch. The spell deals damage on impact. When a hit shatters a weak point, a different one lights up 0.8 seconds later.
 - **Body hits.** If you aren't aiming at a weak point, or if eye tracking is unavailable, the spell hits the torso for 55% of the sum of its base damage and charge bonus.
@@ -22,9 +22,9 @@ You start the duel with five hearts. Muse starts with 120 health.
 - **Exposing a weak point.** When corrupted Muse raises a fist, hold your gaze on any of the five weak points for 0.35 seconds. When the targeting ring closes and four diamonds appear, that spot is exposed. A hit there deals 8 extra damage. Looking at another spot restarts the gaze timer there.
 - **Interrupting with Lightning.** Trace a Z, aim at a weak point, and start releasing your pinch during the windup. Lightning interrupts the punch when it hits. Even if you start releasing just before the windup ends, the game allows time to confirm the release (0.12 seconds in XR) and for the bolt to land (about 0.10 seconds). Muse drops to one knee for 3 seconds. During that time, weak-point hits deal double damage before the charge bonus is added.
 - **Blocking with Ward.** Draw a horizontal line to cast Ward, a barrier that lasts 1.5 seconds and blocks one attack. Start drawing when Muse raises a fist. Release when the arc glows brightly, about 1.3 seconds before the punch lands. A successful block stops the fist for 2.2 seconds and makes the crystal glow. The first spell to land during that opening deals weak-point damage.
-- **Cooldowns.** Fireball, Ice spear, and Wind blade each take 1.5 seconds to recharge. Lightning takes 3 seconds, Stone shot takes 4 seconds, and Ward takes 3.5 seconds. The remaining time appears at the bottom center of the screen.
+- **Cooldowns.** Fireball, Ice spear, and Wind blade each take 1.5 seconds to recharge. Lightning takes 3 seconds, Stone shot takes 4 seconds, and Ward takes 1.75 seconds. The remaining time appears at the bottom center of the screen.
 - **Heavy attacks.** Once Muse reaches half health or less, Muse switches to red heavy attacks starting with the next windup. Normal hits cost you one heart and heavy hits cost you two. Both attacks have a 2.4-second windup. The delay before the next windup is 2 seconds normally and 1.5 seconds when Muse is enraged.
-- **Victory.** Defeat Muse to hear a fanfare and see an illustration of Muse restored to the original white form. You earn an S rank with 5 hearts left, an A with 3–4, or a B with 1–2.
+- **Victory.** Defeat Muse to hear a fanfare and see an illustration of Muse restored to the original white form. You earn an S rank with all 10 hearts left, an A with 3–9, or a B with 1–2.
 
 ### Verify a cast on Meta VR Glasses
 

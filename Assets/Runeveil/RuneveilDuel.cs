@@ -25,7 +25,7 @@ namespace Runeveil
     internal sealed class RuneveilDuel
     {
         public const int MaxBossHealth = 120;
-        public const int MaxHearts = 5;
+        public const int MaxHearts = 10;
         public const int MaxChargeLevel = 3;
         public const float FocusSeconds = 0.35f;
         public const int ExposedCoreMultiplier = 2;
@@ -81,6 +81,7 @@ namespace Runeveil
             Spell.Fire or Spell.Ice or Spell.Wind => 1.5f,
             Spell.Lightning => 3f,
             Spell.Rock => 4f,
+            Spell.Barrier => 1.75f,
             _ => 3.5f
         };
 

@@ -10,6 +10,7 @@ namespace Runeveil
         private const float PanelDistance = 1.65f;
         private const float SpatialScale = 0.00082f;
         private const int BossBarWidth = 416;
+        private const int LifeBarWidth = 260;
         private const float VictoryFadeSeconds = 0.70f;
 
         private static readonly Color32 Ink = new Color32(36, 26, 46, 244);
@@ -43,7 +44,13 @@ namespace Runeveil
         private RectTransform bossFill;
         private Text guideControls;
         private Text wardText;
-        private readonly Text[] hearts = new Text[RuneveilDuel.MaxHearts];
+        private Text playerHpText;
+        private RectTransform playerHpFill;
+        private int currentPlayerHp = -1;
+#if RUNEVEIL_ANDROID_XR
+        private RectTransform playerCanvas;
+        private bool playerCanvasStereoPlaced;
+#endif
         private Text focusText;
         private Text spellText;
         private Text noticeText;
@@ -147,8 +154,11 @@ namespace Runeveil
                     BossBarWidth * (bossHp / (float)RuneveilDuel.MaxBossHealth));
             }
 
-            for (int i = 0; i < hearts.Length; i++)
-                hearts[i].color = i < playerHearts ? new Color32(255, 166, 164, 255) : new Color32(110, 80, 104, 255);
+            SetPlayerHealth(playerHearts);
+#if RUNEVEIL_ANDROID_XR
+            if (spatial && !playerCanvasStereoPlaced && view.stereoEnabled)
+                PositionSpatialHealth();
+#endif
 
             wardText.text = wardActive ? "WARD READY" : "WARD EMPTY";
             wardText.color = wardActive ? Mint : Muted;
@@ -200,8 +210,11 @@ namespace Runeveil
                 RefreshControls();
         }
 
-        public bool ActionHit(Ray ray)
+        public bool ActionHit(Ray ray) => ActionHit(ray, out _);
+
+        public bool ActionHit(Ray ray, out float distance)
         {
+            distance = 0f;
             if (action == null || !action.gameObject.activeInHierarchy)
                 return false;
 
@@ -209,7 +222,7 @@ namespace Runeveil
                 PositionDesktopHud();
 
             var plane = new Plane(action.forward, action.position);
-            if (!plane.Raycast(ray, out float distance))
+            if (!plane.Raycast(ray, out distance))
                 return false;
 
             Vector3 hit = action.InverseTransformPoint(ray.GetPoint(distance));
@@ -381,12 +394,37 @@ namespace Runeveil
 
         private void SetLayout(bool xrInput)
         {
+#if RUNEVEIL_ANDROID_XR
+            bool layoutChanged = spatial != xrInput;
+#endif
             spatial = xrInput;
+#if RUNEVEIL_ANDROID_XR
+            if (layoutChanged && currentPlayerHp >= 0 && Debug.isDebugBuild)
+                Debug.Log($"[RuneveilHUD] playerHP={currentPlayerHp}/{RuneveilDuel.MaxHearts} spatial={spatial}");
+#endif
             RefreshControls();
             Vector3 panelScale = Vector3.one * (spatial ? 0.9f : 1f);
             foreach (RectTransform panel in new[] { boss, guide, vitality, targeting, cooldowns, action, notice })
                 panel.localScale = panelScale;
 
+#if RUNEVEIL_ANDROID_XR
+            if (spatial)
+            {
+                playerCanvas ??= NewCanvas("Player HUD");
+                playerCanvas.SetParent(view.transform, false);
+                var canvas = playerCanvas.GetComponent<Canvas>();
+                canvas.worldCamera = view;
+                canvas.sortingOrder = 1;
+                vitality.SetParent(playerCanvas, false);
+                vitality.localScale = Vector3.one;
+                PositionSpatialHealth();
+            }
+            else
+            {
+                vitality.SetParent(canvasRect, false);
+                playerCanvasStereoPlaced = false;
+            }
+#endif
             if (!spatial)
             {
                 desktopAspect = 0f;
@@ -400,7 +438,9 @@ namespace Runeveil
             // Keep panels inside the central binocular view of Meta VR Glasses.
             boss.anchoredPosition = new Vector2(387, 490);
             guide.anchoredPosition = new Vector2(-409, -21);
+#if !RUNEVEIL_ANDROID_XR
             vitality.anchoredPosition = new Vector2(-422, -518);
+#endif
             targeting.anchoredPosition = new Vector2(422, -518);
             cooldowns.anchoredPosition = new Vector2(0, -518);
             action.anchoredPosition = new Vector2(-409, -254);
@@ -522,12 +562,82 @@ namespace Runeveil
 
         private void CreateVitalityPanel()
         {
-            vitality = Panel("Life and ward", canvasRect, 358, 101);
-            Label("Life", vitality, "LIFE", 18, Muted, 84, 36, -113, 18, TextAnchor.MiddleLeft, true);
-            for (int i = 0; i < hearts.Length; i++)
-                hearts[i] = Label("Heart", vitality, "♥", 32, Paper, 38, 40, -32 + i * 40, 18);
-            wardText = Label("Ward", vitality, "", 19, Mint, 292, 31, -10, -22, TextAnchor.MiddleLeft, true);
+            vitality = Panel("Life and ward", canvasRect, 290, 100);
+            Label("Life", vitality, "PLAYER LIFE", 22, Paper, 172, 31, -44, 30, TextAnchor.MiddleLeft, true);
+            playerHpText = Label("Player health", vitality, "", 24, Paper, 97, 32, 82, 30, TextAnchor.MiddleRight, true);
+            ImageBox("Player health track", vitality, LifeBarWidth + 4, 21, 0, 1, Edge);
+            ImageBox("Player health empty", vitality, LifeBarWidth, 17, 0, 1, Tile);
+            playerHpFill = ImageBox("Player health remaining", vitality, LifeBarWidth, 17, 0, 1,
+                new Color32(255, 157, 153, 255)).rectTransform;
+            playerHpFill.pivot = new Vector2(0f, 0.5f);
+            playerHpFill.anchoredPosition = new Vector2(-LifeBarWidth * 0.5f, 1);
+            wardText = Label("Ward", vitality, "WARD EMPTY", 19, Muted, LifeBarWidth, 27, 0, -28,
+                TextAnchor.MiddleLeft, true);
+            // Populate immediately, even before the first gameplay update.
+            playerHpText.text = $"{RuneveilDuel.MaxHearts} / {RuneveilDuel.MaxHearts}";
         }
+
+        private void SetPlayerHealth(int health)
+        {
+            health = Mathf.Clamp(health, 0, RuneveilDuel.MaxHearts);
+            if (health == currentPlayerHp) return;
+            currentPlayerHp = health;
+            playerHpText.text = $"{health} / {RuneveilDuel.MaxHearts}";
+            playerHpFill.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, LifeBarWidth * health / (float)RuneveilDuel.MaxHearts);
+#if RUNEVEIL_ANDROID_XR
+            if (Debug.isDebugBuild)
+                Debug.Log($"[RuneveilHUD] playerHP={health}/{RuneveilDuel.MaxHearts} spatial={spatial}");
+#endif
+        }
+
+#if RUNEVEIL_ANDROID_XR
+        private void PositionSpatialHealth()
+        {
+            const float depth = 1.5f;
+            Rect visible = Rect.MinMaxRect(-0.32f, -0.20f, 0.32f, 0.20f);
+            if (view.stereoEnabled)
+            {
+                Rect left = EyeHudBounds(Camera.MonoOrStereoscopicEye.Left, depth);
+                Rect right = EyeHudBounds(Camera.MonoOrStereoscopicEye.Right, depth);
+                Rect common = Rect.MinMaxRect(Mathf.Max(left.xMin, right.xMin), Mathf.Max(left.yMin, right.yMin),
+                    Mathf.Min(left.xMax, right.xMax), Mathf.Min(left.yMax, right.yMax));
+                if (common.width > 0.05f && common.height > 0.05f)
+                {
+                    visible = common;
+                    playerCanvasStereoPlaced = true;
+                }
+            }
+
+            float scale = Mathf.Min(SpatialScale, Mathf.Min(visible.width * 0.40f / vitality.rect.width,
+                visible.height * 0.19f / vitality.rect.height));
+            Vector2 extent = vitality.rect.size * (0.5f * scale);
+            // Keep this small, noninteractive instrument below and right of the aiming area.
+            float x = visible.center.x + Mathf.Min(0.18f, (visible.width * 0.5f - extent.x) * 0.52f);
+            float y = visible.center.y - Mathf.Min(0.20f, (visible.height * 0.5f - extent.y) * 0.72f);
+            playerCanvas.localPosition = new Vector3(x, y, depth);
+            playerCanvas.localRotation = Quaternion.identity;
+            playerCanvas.localScale = Vector3.one * scale;
+            vitality.anchoredPosition = Vector2.zero;
+        }
+
+        // Intersect an inset rectangle from each eye with the HUD depth plane. Taking the
+        // inner edges keeps the panel away from the optical border even with canted eyes.
+        private Rect EyeHudBounds(Camera.MonoOrStereoscopicEye eye, float depth)
+        {
+            Vector2 At(float x, float y)
+            {
+                Ray ray = view.ViewportPointToRay(new Vector3(x, y), eye);
+                Vector3 origin = view.transform.InverseTransformPoint(ray.origin);
+                Vector3 direction = view.transform.InverseTransformDirection(ray.direction);
+                if (direction.z < 0.01f) return Vector2.zero;
+                return origin + direction * ((depth - origin.z) / direction.z);
+            }
+            Vector2 bl = At(0.13f, 0.14f), br = At(0.87f, 0.14f);
+            Vector2 tl = At(0.13f, 0.86f), tr = At(0.87f, 0.86f);
+            return Rect.MinMaxRect(Mathf.Max(bl.x, tl.x), Mathf.Max(bl.y, br.y),
+                Mathf.Min(br.x, tr.x), Mathf.Min(tl.y, tr.y));
+        }
+#endif
 
         private void CreateTargetingPanel()
         {

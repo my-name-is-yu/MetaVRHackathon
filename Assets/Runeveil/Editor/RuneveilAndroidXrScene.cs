@@ -14,6 +14,7 @@ namespace Runeveil.Editor
             // Only the tracking rig differs. The same runtime components build the arena,
             // boss, spells, music and HUD as in the authored Meta scene.
             const string path = "Assets/Scenes/RuneveilAndroidXR.unity";
+            RuneveilAndroidXrBuild.ConfigureRenderPipeline();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var camera = new GameObject("Android XR Camera", typeof(Camera), typeof(AudioListener)).GetComponent<Camera>();
             camera.tag = "MainCamera";
@@ -23,7 +24,15 @@ namespace Runeveil.Editor
             camera.fieldOfView = 51f;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color32(31, 19, 44, 255);
-            camera.GetUniversalAdditionalCameraData().allowXRRendering = true;
+            camera.allowHDR = false;
+            camera.allowMSAA = true;
+            var cameraData = camera.GetUniversalAdditionalCameraData();
+            cameraData.allowXRRendering = true;
+            cameraData.renderPostProcessing = false;
+            cameraData.renderShadows = false;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            camera.gameObject.AddComponent<RuneveilAndroidXrFrameStats>();
+#endif
 
             var light = new GameObject("Hand Rim Light").AddComponent<Light>();
             light.type = LightType.Directional;

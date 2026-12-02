@@ -69,7 +69,11 @@ namespace Runeveil
         Camera view;
 #if RUNEVEIL_ANDROID_XR
         Transform androidSpace;
-        bool headTracked, originAligned;
+        XRDisplaySubsystem androidDisplay;
+        bool headTracked, originAligned, originPositionAligned;
+        bool androidEyeHardware = true;
+        string lastAndroidAimSource;
+        float lastHeadCursorDepth;
         int headAimFrames;
         bool InputFocused => Application.isFocused && headTracked;
 #else
@@ -181,6 +185,7 @@ namespace Runeveil
             androidSpace = new GameObject("Android XR tracking origin").transform;
             androidSpace.SetParent(transform, false);
             xrView = desktopView;
+            xrView.transform.SetParent(androidSpace, true);
             xrView.stereoTargetEye = StereoTargetEyeMask.Both;
 #if UNITY_ANDROID && !UNITY_EDITOR
             using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
@@ -188,7 +193,8 @@ namespace Runeveil
             using (var manager = activity.Call<AndroidJavaObject>("getPackageManager"))
             {
                 const string permission = "android.permission.EYE_TRACKING_FINE";
-                if (manager.Call<bool>("hasSystemFeature", "android.hardware.xr.input.eye_tracking") &&
+                androidEyeHardware = manager.Call<bool>("hasSystemFeature", "android.hardware.xr.input.eye_tracking");
+                if (androidEyeHardware &&
                     !UnityEngine.Android.Permission.HasUserAuthorizedPermission(permission))
                     UnityEngine.Android.Permission.RequestUserPermission(permission);
             }
@@ -235,22 +241,7 @@ namespace Runeveil
             if (xrActive != usingXr) SelectCamera(xrActive);
 
 #if RUNEVEIL_ANDROID_XR
-            var headset = InputSystem.GetDevice<UnityEngine.InputSystem.XR.XRHMD>();
-            headTracked = headset != null && headset.isTracked.isPressed &&
-                (headset.trackingState.ReadValue() & (int)InputTrackingState.Rotation) != 0;
-            if (usingXr && headTracked)
-            {
-                Vector3 position = headset.centerEyePosition.ReadValue();
-                Quaternion rotation = headset.centerEyeRotation.ReadValue();
-                if (!originAligned)
-                {
-                    // Put the initial eye pose at the authored play position in seated and floor spaces.
-                    androidSpace.rotation = Quaternion.Euler(0f, view.transform.eulerAngles.y - rotation.eulerAngles.y, 0f);
-                    androidSpace.position = view.transform.position - androidSpace.rotation * position;
-                    originAligned = true;
-                }
-                view.transform.SetPositionAndRotation(androidSpace.TransformPoint(position), androidSpace.rotation * rotation);
-            }
+            if (usingXr) UpdateAndroidHead();
 #endif
             float deltaTime = Mathf.Min(Time.deltaTime, 0.1f);
             bool preview = !usingXr && DesktopPreviewEnabled;
@@ -286,9 +277,8 @@ namespace Runeveil
                 if (active)
                 {
                     headMenuAim = !eyeRay.HasValue;
-                    if (headMenuAim) aimSource = "androidxr-head";
-                    var rays = RuneveilInputPolicy.ResolveAndroidXr(eyeRay,
-                        new Ray(view.transform.position, view.transform.forward), menuActionAvailable);
+                    Ray headRay = headMenuAim ? AndroidHeadRay(out aimSource) : default;
+                    var rays = RuneveilInputPolicy.ResolveAndroidXr(eyeRay, headRay, menuActionAvailable);
                     spellRay = rays.SpellRay;
                     menuActionRay = rays.MenuActionRay;
                 }
@@ -322,6 +312,14 @@ namespace Runeveil
                 }
                 else target = arena.Aim(spellRay.Value, out hit);
             }
+#if RUNEVEIL_ANDROID_XR
+            UpdateHeadCursor(headMenuAim ? spellRay : null, target, hit, menuActionRay.HasValue);
+            if (Debug.isDebugBuild && usingXr && aimSource != lastAndroidAimSource)
+            {
+                Debug.Log($"[RuneveilAim] source={aimSource} tracked={headTracked} eyeHardware={androidEyeHardware}");
+                lastAndroidAimSource = aimSource;
+            }
+#endif
             bool wasFocused = duel.FocusReady;
             duel.TrackFocus(arena.CanFocus(target) ? target : ArenaTarget.Miss, deltaTime);
             if (Debug.isDebugBuild && usingXr && !assumed && !wasFocused && duel.FocusReady) focusLocks++;
@@ -346,7 +344,7 @@ namespace Runeveil
             if (Debug.isDebugBuild) ReportInputs(!assumed && spellRay.HasValue);
             arena.Tick(deltaTime, duel.Windup, duel.Shield, duel.Phase == DuelPhase.Won, target,
                 duel.Stagger > 0, duel.Stuck > 0, duel.Enraged, duel.WeakPoint, duel.ShatteredPoint,
-                duel.FocusProgress, duel.FocusReady, duel.HeavyStrike, wardReleaseWindow);
+                duel.FocusProgress, duel.FocusReady, duel.HeavyStrike, wardReleaseWindow, view.transform.position);
             arena.SetCharge(chargedSpell, chargeLevel, chargeAnchor, view.transform.position, deltaTime);
             UpdateDrawingFeedback(deltaTime);
             music.Tick(duel.Phase == DuelPhase.Battle, duel.Phase == DuelPhase.Won, duel.Phase == DuelPhase.Lost,
@@ -422,7 +420,13 @@ namespace Runeveil
             if (DesktopPreviewEnabled) return false;
             SubsystemManager.GetSubsystems(displays);
             foreach (var display in displays)
-                if (display.running) return true;
+            {
+                if (!display.running) continue;
+#if RUNEVEIL_ANDROID_XR
+                androidDisplay = display;
+#endif
+                return true;
+            }
             return false;
         }
 
@@ -558,6 +562,7 @@ namespace Runeveil
 
             double now = Time.realtimeSinceStartupAsDouble;
 #if RUNEVEIL_ANDROID_XR
+            if (!androidEyeHardware) return null;
             Transform space = androidSpace;
 #else
             Transform space = xrRig.trackingSpace;
@@ -1161,8 +1166,99 @@ namespace Runeveil
             if (paused) ResetTracking();
         }
 
+#if RUNEVEIL_ANDROID_XR
+        void OnEnable() => InputSystem.onAfterUpdate += BeforeAndroidRender;
+
+        void BeforeAndroidRender()
+        {
+            if (usingXr && UnityEngine.InputSystem.LowLevel.InputState.currentUpdateType ==
+                UnityEngine.InputSystem.LowLevel.InputUpdateType.BeforeRender)
+                UpdateAndroidHead();
+        }
+
+        void UpdateAndroidHead()
+        {
+            var headset = InputSystem.GetDevice<UnityEngine.InputSystem.XR.XRHMD>();
+            var tracking = headset != null ? (InputTrackingState)headset.trackingState.ReadValue() : 0;
+            headTracked = headset != null && headset.isTracked.isPressed && (tracking & InputTrackingState.Rotation) != 0;
+            if (!headTracked) return;
+            Transform head = view.transform;
+            Quaternion rotation = headset.centerEyeRotation.ReadValue();
+            if (!originAligned)
+            {
+                androidSpace.rotation = Quaternion.Euler(0f, head.eulerAngles.y - rotation.eulerAngles.y, 0f);
+                originAligned = true;
+            }
+            head.localRotation = rotation;
+            if ((tracking & InputTrackingState.Position) == 0) return;
+            Vector3 position = headset.centerEyePosition.ReadValue();
+            if (!originPositionAligned)
+            {
+                // Calibrate against the authored eye height for seated and floor tracking spaces.
+                androidSpace.position = head.position - androidSpace.TransformVector(position);
+                originPositionAligned = true;
+                if (Debug.isDebugBuild) Debug.Log("[RuneveilAim] tracking origin aligned");
+            }
+            head.localPosition = position;
+        }
+
+        Ray AndroidHeadRay(out string source)
+        {
+            Transform head = view.transform;
+            source = "androidxr-head-pose";
+            var fallback = new Ray(head.position, head.forward);
+            int passes = androidDisplay.GetRenderPassCount();
+            if (passes < 1) return fallback;
+            androidDisplay.GetRenderPass(0, out var firstPass);
+            if (firstPass.GetRenderParameterCount() < 1) return fallback;
+            firstPass.GetRenderParameter(view, 0, out var left);
+            XRDisplaySubsystem.XRRenderParameter right;
+            if (firstPass.GetRenderParameterCount() >= 2)
+                firstPass.GetRenderParameter(view, 1, out right);
+            else if (passes >= 2)
+            {
+                androidDisplay.GetRenderPass(1, out var secondPass);
+                if (secondPass.GetRenderParameterCount() < 1) return fallback;
+                secondPass.GetRenderParameter(view, 0, out right);
+            }
+            else return fallback;
+
+            // Each render parameter is already an eye's viewport, including for packed textures.
+            float depth = Vector3.Distance(head.position, arena.Core.position);
+            var plane = new Plane(head.forward, fallback.GetPoint(depth));
+            if (!RuneveilInputPolicy.TryBinocularHeadRay(left.view, left.projection, right.view, right.projection,
+                    plane, out Ray ray)) return fallback;
+            source = "androidxr-head-binocular";
+            return ray;
+        }
+
+        void UpdateHeadCursor(Ray? headRay, ArenaTarget target, Vector3 hit, bool menuAvailable)
+        {
+            if (!headRay.HasValue)
+            {
+                arena.HideHeadCursor();
+                lastHeadCursorDepth = 0f;
+                return;
+            }
+            Ray ray = headRay.Value;
+            float depth;
+            if (menuAvailable && hud.ActionHit(ray, out float buttonDepth))
+                depth = buttonDepth;
+            else if (target != ArenaTarget.Miss)
+                depth = Vector3.Distance(ray.origin, hit);
+            else
+                depth = lastHeadCursorDepth > 0f ? lastHeadCursorDepth : Vector3.Distance(ray.origin, arena.Core.position);
+            lastHeadCursorDepth = depth;
+            arena.ShowHeadCursor(view.transform, ray, depth);
+        }
+#endif
+
         void OnDisable()
         {
+#if RUNEVEIL_ANDROID_XR
+            InputSystem.onAfterUpdate -= BeforeAndroidRender;
+            if (arena != null) arena.HideHeadCursor();
+#endif
             ResetTracking();
             FlushDiagnostics();
         }
